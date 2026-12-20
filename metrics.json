@@ -1,7 +1,9 @@
 {
-  "photos": 40,
-  "exact_count_rate": 0.975,
-  "denomination_recall": 1.0,
-  "mean_total_value_error_egp": 0.025,
-  "exact_total_rate": 0.975
+  "photos": 30,
+  "items": 172,
+  "detected": 172,
+  "recall": 1.0,
+  "mean_abs_error_major_mm": 1.63,
+  "mean_abs_error_minor_mm": 1.58,
+  "p95_error_major_mm": 3.28
 }

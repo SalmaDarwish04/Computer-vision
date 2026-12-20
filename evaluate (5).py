@@ -1,34 +1,27 @@
-"""Run the detector on synthetic day and night clips and report robustness vs ground truth."""
 import json
 import cv2
 import numpy as np
-from utils import ensure_dir, save_gif
-from lane_detector.synth import render_clip, gt_lines, W, H
-from lane_detector.detector import LaneDetector
+from utils import ensure_dir, montage, save_gif
+from isp_demo.isp import simulate_raw, run_isp, srgb_to_linear, psnr_float
+from isp_demo.sample import sample_image
 
-N, TOL_PX = 120, 20      # a frame is a "hit" if both lines are within TOL_PX at the bottom row
-res_dir = ensure_dir("results/lane_detector")
-summary = {}
-for name, night in (("day", False), ("night", True)):
-    frames = render_clip(N, night, seed=1)
-    det = LaneDetector(W, H)
-    hits, errs, out_frames, warn_frames = 0, [], [], 0
-    for t, f in enumerate(frames):
-        r = det.detect(f)
-        gl, gr = gt_lines(t, N)
-        xl, xr = det.x_at(r["L"], H - 1), det.x_at(r["R"], H - 1)
-        if xl is not None and xr is not None:
-            e = max(abs(xl - (gl[0] * (H - 1) + gl[1])), abs(xr - (gr[0] * (H - 1) + gr[1])))
-            errs.append(e)
-            hits += e < TOL_PX
-        off = det.departure(r)
-        warn_frames += off is not None and abs(off) > 0.6
-        if t >= 10:   # skip EMA warm-up in the demo
-            out_frames.append(det.draw(f, r))
-    summary[name] = {"detection_rate": round(hits / N, 3),
-                     "mean_bottom_error_px": round(float(np.mean(errs)), 2),
-                     "frames_with_departure_warning": int(warn_frames)}
-    save_gif(out_frames[::2], f"{res_dir}/lane_{name}.gif", fps=12, width=480)
-    cv2.imwrite(f"{res_dir}/lane_{name}.png", out_frames[len(out_frames) // 2])
-json.dump(summary, open(f"{res_dir}/metrics.json", "w"), indent=2)
-print(json.dumps(summary, indent=2))
+res = ensure_dir("results/isp_demo")
+img = sample_image()
+raw = simulate_raw(img)
+stages, final, gains = run_isp(raw)
+truth = img[: raw.shape[0], : raw.shape[1], ::-1].astype(np.float32) / 255.0   # RGB float sRGB
+
+# reference: OpenCV edge-aware demosaic. NOTE: OpenCV names Bayer patterns from the 2nd row/col, so our RGGB mosaic is COLOR_BayerBG2BGR_EA (verified: highest agreement of the 4 codes).
+norm = np.clip((raw.astype(np.float32) - 64) / (1023 - 64), 0, 1)
+cv_dem = cv2.cvtColor((norm * 65535).astype(np.uint16), cv2.COLOR_BayerBG2BGR_EA)[..., ::-1] / 65535.0
+from isp_demo.isp import demosaic_bilinear, white_balance_gray_world, linear_to_srgb
+mine_lin = demosaic_bilinear(norm)
+def to_final(lin):
+    wb, _ = white_balance_gray_world(lin.astype(np.float32)); return linear_to_srgb(wb)
+m = {"psnr_final_vs_original_dB": round(float(psnr_float(final, truth)), 2),
+     "psnr_bilinear_vs_opencv_EA_demosaic_dB": round(float(psnr_float(to_final(mine_lin), to_final(cv_dem.astype(np.float32)))), 2),
+     "gray_world_gains_RGB": [round(float(g), 3) for g in gains]}
+json.dump(m, open(f"{res}/metrics.json", "w"), indent=2); print(m)
+cv2.imwrite(f"{res}/stages.png", montage([s[1] for s in stages], 260))
+cv2.imwrite(f"{res}/original.png", img)
+save_gif([s[1] for s in stages] * 1, f"{res}/isp_stages.gif", fps=1.5, width=640)

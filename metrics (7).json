@@ -1,7 +1,9 @@
 {
-  "images": 40,
-  "success_rate": 1.0,
-  "mean_corner_error_px": 2.22,
-  "max_mean_error_px": 3.2,
-  "tolerance_px": 12
+  "psnr_final_vs_original_dB": 25.23,
+  "psnr_bilinear_vs_opencv_EA_demosaic_dB": 34.37,
+  "gray_world_gains_RGB": [
+    1.859,
+    1.0,
+    1.362
+  ]
 }

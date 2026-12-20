@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Regenerates synthetic data, runs every evaluation, and rewrites results/ (about 1 minute).
 set -e
-python -m doc_scanner.evaluate 40
-python -m lane_detector.evaluate
-python -m coin_counter.evaluate 40
+python -m panorama_stitcher.evaluate
+python -m fruit_sizer.calibrate --demo
+python -m fruit_sizer.evaluate 30
+python -m isp_demo.evaluate

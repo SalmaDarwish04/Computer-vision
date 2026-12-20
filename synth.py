@@ -1,44 +1,49 @@
-"""Synthetic overhead photos: coins + a red reference disc of known size on a plain table."""
-import json
-import os
+"""Procedural, feature-rich 'landmark' scene + overlapping photo series with ground truth."""
 import cv2
 import numpy as np
 
-CFG = json.load(open(os.path.join(os.path.dirname(__file__), "denominations.json")))
 
-
-def make_photo(seed, size=(1000, 750), px_per_mm=None):
+def make_scene(seed=0, size=(3300, 700)):
     rng = np.random.default_rng(seed)
     W, H = size
-    ppm = px_per_mm or rng.uniform(4.0, 5.0)            # camera distance varies per photo
-    img = np.full((H, W, 3), (205, 215, 220), np.float32)
-    img = np.clip(img + rng.normal(0, 3, img.shape), 0, 255).astype(np.uint8)
-    placed, truth = [], []
+    low = cv2.resize(rng.random((9, 40, 3)).astype(np.float32), (W, H), interpolation=cv2.INTER_CUBIC)
+    img = np.clip(60 + 150 * low, 0, 255).astype(np.uint8)
+    for _ in range(430):
+        x, y = int(rng.integers(0, W)), int(rng.integers(0, H))
+        col = tuple(int(c) for c in rng.integers(0, 256, 3))
+        k = int(rng.integers(0, 3))
+        s = int(rng.integers(12, 70))
+        if k == 0:
+            cv2.circle(img, (x, y), s // 2, col, -1)
+        elif k == 1:
+            cv2.rectangle(img, (x, y), (x + s, y + int(s * 0.7)), col, -1)
+        else:
+            pts = (rng.integers(-s, s, (4, 2)) + [x, y]).astype(np.int32)
+            cv2.fillPoly(img, [pts], col)
+    for _ in range(65):
+        cv2.putText(img, str(int(rng.integers(100, 9999))),
+                    (int(rng.integers(0, W - 80)), int(rng.integers(20, H - 10))),
+                    cv2.FONT_HERSHEY_SIMPLEX, float(rng.uniform(0.6, 1.3)),
+                    tuple(int(c) for c in rng.integers(0, 120, 3)), 2, cv2.LINE_AA)
+    img = cv2.addWeighted(img, 1.0, cv2.GaussianBlur(img, (0, 0), 1.2), 0.0, 0)
+    return img
 
-    def free(x, y, r):
-        return all(np.hypot(x - px, y - py) > r + pr + 12 for px, py, pr in placed)
 
-    def place(r):
-        for _ in range(500):
-            x, y = rng.uniform(r + 10, W - r - 10), rng.uniform(r + 10, H - r - 10)
-            if free(x, y, r):
-                placed.append((x, y, r)); return x, y
-        raise RuntimeError("could not place")
-
-    rr = CFG["reference_diameter_mm"] / 2 * ppm
-    x, y = place(rr)
-    cv2.circle(img, (int(x), int(y)), int(round(rr)), (40, 40, 210), -1)      # red reference disc
-    for _ in range(int(rng.integers(5, 13))):
-        c = CFG["coins"][int(rng.integers(len(CFG["coins"])))]
-        r = c["diameter_mm"] / 2 * ppm
-        x, y = place(r)
-        gold = (70, 150, 200) if c["value_egp"] >= 1 else (160, 165, 170)
-        cv2.circle(img, (int(x + 3), int(y + 4)), int(r), (150, 160, 165), -1)  # shadow
-        cv2.circle(img, (int(x), int(y)), int(round(r)), gold, -1)
-        cv2.circle(img, (int(x), int(y)), int(r * 0.82), tuple(int(v * 0.9) for v in gold), 2)
-        cv2.putText(img, str(int(c["value_egp"] * 100) if c["value_egp"] < 1 else 1),
-                    (int(x - r * 0.3), int(y + r * 0.25)), cv2.FONT_HERSHEY_SIMPLEX,
-                    r / 28, tuple(int(v * 0.7) for v in gold), 2, cv2.LINE_AA)
-        truth.append(c["name"])
-    img = cv2.GaussianBlur(img, (3, 3), 0)
-    return np.clip(img, 0, 255).astype(np.uint8), truth
+def make_series(scene, n=3, w=900, h=600, overlap=0.40, seed=0):
+    """Photos taken left-to-right with the given overlap, small rotation and exposure change.
+    Returns (images, G) where G[i] maps image-i coords -> scene coords."""
+    rng = np.random.default_rng(seed)
+    step = w * (1 - overlap)
+    imgs, Gs = [], []
+    for i in range(n):
+        ang = np.deg2rad(rng.uniform(-2.0, 2.0))
+        tx, ty = 40 + i * step, 40 + rng.uniform(-15, 15)
+        c, s = np.cos(ang), np.sin(ang)
+        R = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+        C = np.array([[1, 0, w / 2], [0, 1, h / 2], [0, 0, 1]])
+        T = np.array([[1, 0, tx], [0, 1, ty], [0, 0, 1]])
+        G = T @ C @ R @ np.linalg.inv(C)
+        img = cv2.warpPerspective(scene, np.linalg.inv(G), (w, h))
+        img = np.clip(img.astype(np.float32) * rng.uniform(0.9, 1.1) + rng.normal(0, 2, img.shape), 0, 255)
+        imgs.append(img.astype(np.uint8)); Gs.append(G)
+    return imgs, Gs

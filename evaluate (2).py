@@ -1,38 +1,29 @@
-"""Evaluate corner detection on N synthetic photos with ground truth."""
 import json
-import os
 import sys
 import cv2
 import numpy as np
-from utils import ensure_dir, montage, order_points, put_label
-from doc_scanner.synth import make_photo
-from doc_scanner.scanner import find_corners, scan
+from utils import ensure_dir, montage
+from fruit_sizer.synth import make_photo
+from fruit_sizer.sizer import measure, annotate
 
-N = int(sys.argv[1]) if len(sys.argv) > 1 else 40
-TOL_PX = 12          # a detection counts as a success if all 4 corners are within this error
-data_dir = ensure_dir("data/doc_scanner")
-res_dir = ensure_dir("results/doc_scanner")
-
-errs, ok = [], 0
+N = int(sys.argv[1]) if len(sys.argv) > 1 else 30
+res = ensure_dir("results/fruit_sizer"); ensure_dir("data/fruit_sizer")
+maj, mino, found, total, centre = [], [], 0, 0, []
 for seed in range(N):
     img, gt = make_photo(seed)
-    cv2.imwrite(f"{data_dir}/photo_{seed:03d}.jpg", img)
-    try:
-        det = find_corners(img)
-        e = np.linalg.norm(det - order_points(gt), axis=1)
-    except RuntimeError:
-        e = np.full(4, np.inf)
-    errs.append(float(e.mean()))
-    ok += bool(e.max() < TOL_PX)
+    cv2.imwrite(f"data/fruit_sizer/photo_{seed:03d}.jpg", img)
+    items, top = measure(img)
+    total += len(gt)
+    for g in gt:
+        d = [np.hypot(i["x_mm"] - g["x_mm"], i["y_mm"] - g["y_mm"]) for i in items]
+        if d and min(d) < 12:
+            it = items[int(np.argmin(d))]
+            found += 1
+            maj.append(abs(it["major_mm"] - g["major_mm"])); mino.append(abs(it["minor_mm"] - g["minor_mm"]))
     if seed < 3:
-        corners, flat, bw = scan(img)
-        vis = img.copy()
-        cv2.polylines(vis, [corners.astype(np.int32)], True, (0, 255, 0), 4)
-        cv2.imwrite(f"{res_dir}/demo_{seed}.png", montage([vis, flat, bw], 420))
-
-finite = [e for e in errs if np.isfinite(e)]
-summary = {"images": N, "success_rate": round(ok / N, 3),
-           "mean_corner_error_px": round(float(np.mean(finite)), 2),
-           "max_mean_error_px": round(float(np.max(finite)), 2), "tolerance_px": TOL_PX}
-json.dump(summary, open(f"{res_dir}/metrics.json", "w"), indent=2)
-print(summary)
+        cv2.imwrite(f"{res}/demo_{seed}.png", montage([img, annotate(top, items)], 480))
+m = {"photos": N, "items": total, "detected": found, "recall": round(found / total, 3),
+     "mean_abs_error_major_mm": round(float(np.mean(maj)), 2),
+     "mean_abs_error_minor_mm": round(float(np.mean(mino)), 2),
+     "p95_error_major_mm": round(float(np.percentile(maj, 95)), 2)}
+json.dump(m, open(f"{res}/metrics.json", "w"), indent=2); print(m)

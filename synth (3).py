@@ -1,54 +1,60 @@
-"""Synthetic 'phone photo of a page' generator with ground-truth corners."""
+"""Synthetic tilted-camera photos of produce on a table next to a blue reference card.
+
+World plane = table (mm). The camera is a pinhole with known K, so ground-truth sizes in mm are exact."""
 import cv2
 import numpy as np
 
-PAGE_W, PAGE_H = 850, 1100
-WORDS = ["vision", "camera", "homography", "kernel", "gradient", "pixel", "corner",
-         "contour", "threshold", "feature", "matrix", "edge", "lens", "filter"]
+K = np.array([[1000.0, 0, 640], [0, 1000.0, 480], [0, 0, 1]])
+IMG_SIZE = (1280, 960)
+CARD_MM = (85.6, 54.0)          # ISO ID-1 card (credit card / national ID size)
+PPM_WORLD = 5                   # px per mm in the top-down texture used for rendering
 
 
-def make_page(rng):
-    page = np.full((PAGE_H, PAGE_W, 3), 245, np.uint8)
-    cv2.putText(page, "CSE381 Lecture Notes", (60, 100), cv2.FONT_HERSHEY_DUPLEX,
-                1.6, (30, 30, 30), 3, cv2.LINE_AA)
-    cv2.line(page, (60, 125), (PAGE_W - 60, 125), (60, 60, 60), 3)
-    y = 190
-    while y < PAGE_H - 80:
-        line = " ".join(rng.choice(WORDS, size=int(rng.integers(4, 8))))
-        cv2.putText(page, line, (60, y), cv2.FONT_HERSHEY_SIMPLEX, 0.9,
-                    (40, 40, 40), 2, cv2.LINE_AA)
-        y += 55
-    cv2.rectangle(page, (60, PAGE_H - 260), (360, PAGE_H - 120), (90, 90, 90), 3)
-    return page
+def pose_homography(rng):
+    """Plane(mm)->image homography H = K [r1 r2 t] for a camera ~450 mm above the table, tilted."""
+    tilt = np.deg2rad(rng.uniform(8, 25)); yaw = np.deg2rad(rng.uniform(-8, 8))
+    rvec = np.array([np.pi + tilt, 0, yaw])        # looking down, then tilted
+    R, _ = cv2.Rodrigues(rvec)
+    centre = np.array([150.0, 100.0, 0.0])         # look at table centre
+    t = -R @ (centre + R.T @ np.array([0, 0, -rng.uniform(430, 520)]))
+    H = K @ np.column_stack([R[:, 0], R[:, 1], t])
+    return H, R, t
 
 
-def make_photo(seed, size=(1280, 960)):
-    """Return (photo_bgr, gt_corners TL,TR,BR,BL in photo coordinates)."""
+def make_photo(seed, n_items=6):
     rng = np.random.default_rng(seed)
-    W, H = size
-    page = make_page(rng)
-    bg = rng.integers(35, 90, size=(1, 1, 3)).astype(np.float32)
-    bg = np.tile(bg, (H, W, 1)) + rng.normal(0, 12, (H, W, 1))
-    bg = cv2.GaussianBlur(bg, (0, 0), 2)
-
-    src = np.float32([[0, 0], [PAGE_W, 0], [PAGE_W, PAGE_H], [0, PAGE_H]])
-    cx, cy = W / 2, H / 2
-    scale = rng.uniform(0.62, 0.78) * H / PAGE_H
-    ang = np.deg2rad(rng.uniform(-25, 25))
-    R = np.array([[np.cos(ang), -np.sin(ang)], [np.sin(ang), np.cos(ang)]])
-    pts = (src - [PAGE_W / 2, PAGE_H / 2]) * scale
-    pts = pts @ R.T
-    pts += rng.uniform(-0.05, 0.05, size=(4, 2)) * [W, H] * [1, 0.6]   # perspective jitter
-    pts += [cx, cy]
-    pts = np.float32(pts)
-    Hm = cv2.getPerspectiveTransform(src, pts)
-    warped = cv2.warpPerspective(page, Hm, (W, H))
-    mask = cv2.warpPerspective(np.full((PAGE_H, PAGE_W), 255, np.uint8), Hm, (W, H))
-    mask = cv2.GaussianBlur(mask, (3, 3), 0)[..., None] / 255.0
-    img = warped * mask + bg * (1 - mask)
-
-    # uneven lighting + sensor noise
-    gx = np.linspace(rng.uniform(0.6, 1.0), rng.uniform(0.9, 1.15), W)[None, :, None]
-    gy = np.linspace(rng.uniform(0.8, 1.05), rng.uniform(0.7, 1.1), H)[:, None, None]
-    img = img * gx * gy + rng.normal(0, 4, img.shape)
-    return np.clip(img, 0, 255).astype(np.uint8), pts
+    TW, TH = 300, 200                                              # table size in mm
+    tex = np.full((TH * PPM_WORLD, TW * PPM_WORLD, 3), (190, 205, 215), np.uint8)
+    tex = np.clip(tex + rng.normal(0, 4, tex.shape), 0, 255).astype(np.uint8)
+    gt = []
+    # reference card (axis-aligned, long side along x), top-left corner at origin region
+    cx0, cy0 = 15, 15
+    p0 = (int(cx0 * PPM_WORLD), int(cy0 * PPM_WORLD))
+    p1 = (int((cx0 + CARD_MM[0]) * PPM_WORLD), int((cy0 + CARD_MM[1]) * PPM_WORLD))
+    cv2.rectangle(tex, p0, p1, (200, 90, 20), -1)                  # blue card (BGR)
+    cv2.rectangle(tex, (p0[0] + 20, p0[1] + 20), (p1[0] - 20, p0[1] + 60), (240, 240, 240), -1)
+    placed = [(cx0 + CARD_MM[0] / 2, cy0 + CARD_MM[1] / 2, 55)]
+    for _ in range(n_items):
+        kind = "date" if rng.random() < 0.6 else "tomato"
+        if kind == "date":
+            a, b = rng.uniform(30, 45), rng.uniform(14, 21); col = (25, 45, 80)
+        else:
+            a = rng.uniform(45, 68); b = a * rng.uniform(0.88, 1.0); col = (40, 50, 190)
+        ang = rng.uniform(0, 180)
+        for _ in range(300):
+            x, y = rng.uniform(a, TW - a), rng.uniform(a, TH - a)
+            if all(np.hypot(x - px, y - py) > a / 2 + pr / 2 + 6 for px, py, pr in placed):
+                break
+        else:
+            continue
+        placed.append((x, y, a))
+        cv2.ellipse(tex, (int(x * PPM_WORLD), int(y * PPM_WORLD)),
+                    (int(a / 2 * PPM_WORLD), int(b / 2 * PPM_WORLD)), ang, 0, 360, col, -1, cv2.LINE_AA)
+        gt.append({"kind": kind, "x_mm": x - cx0, "y_mm": (cy0 + CARD_MM[1]) - y,   # card-frame, y down from the card corner nearest the image top-left
+                   "major_mm": float(a), "minor_mm": float(b)})
+    H, R, t = pose_homography(rng)
+    S = np.diag([1 / PPM_WORLD, 1 / PPM_WORLD, 1.0])
+    img = cv2.warpPerspective(tex, H @ S, IMG_SIZE, borderValue=(30, 30, 30))
+    img = cv2.GaussianBlur(img, (3, 3), 0)
+    img = np.clip(img.astype(np.float32) + rng.normal(0, 3, img.shape), 0, 255).astype(np.uint8)
+    return img, gt

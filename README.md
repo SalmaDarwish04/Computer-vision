@@ -1,89 +1,98 @@
-# Classical Vision Toolkit
+# Camera \& Image Pipeline Suite 
 
 |Project|Headline result (synthetic)|
 |-|-|
-|[Document \& ID scanner](#1-document--id-scanner)|40/40 pages found, mean corner error 2.2 px|
-|[Lane detector](#2-lane-detector-with-departure-warning)|94% (day) / 92% (night) frames within 20 px of ground truth|
-|[Coin counter](#3-egyptian-coin-counter)|97.5% of photos counted exactly, 100% denomination recall|
+|[Panorama stitcher](#1-n-image-panorama-stitcher)|3 and 5 shuffled images stitched, mean corner error 0.31 / 0.58 px|
+|[Fruit \& produce sizer](#2-fruit--produce-sizer)|172/172 items found, mean size error 1.6 mm|
+|[Build-your-own ISP](#3-build-your-own-isp)|bilinear demosaic matches OpenCV's edge-aware one at 34.4 dB|
 
 ## How to run
 
 ```bash
-git clone https://github.com/<username>/classical-vision-toolkit
-cd classical-vision-toolkit
+git clone https://github.com/<username>/camera-image-pipeline-suite
+cd camera-image-pipeline-suite
 pip install -r requirements.txt
-bash run\_all.sh            # regenerates data + results/ in about a minute
+bash run\_all.sh
 ```
 
 \---
 
-## 1\. Document \& ID scanner
+## 1\. N-image panorama stitcher
 
-Turns an angled photo of a page into a flat "scanned" page: Canny edges -> largest convex 4-point contour ->
-homography -> `warpPerspective` -> adaptive threshold. If auto-detection ever fails you can pass the corners
-manually. Folders of photos can be batch-converted into one multi-page PDF (images only: **not** OCR-searchable yet).
+SIFT (or ORB) -> kNN + ratio test -> RANSAC homography for **every image pair** -> the best-connected image
+becomes the reference -> BFS chains the homographies -> inverse warping -> feather blending. Because it builds a
+match graph, **photos can be given in any order** (the stretch goal from the catalog).
 
-!\[scan](results/doc\_scanner/demo\_0.png)
+!\[pano](results/panorama/panorama\_5img.png)
 
-**Result:** 40/40 pages detected, mean corner error **2.2 px** (tolerance 12 px). Metrics: `results/doc\_scanner/metrics.json`.
+**Result:** 5 shuffled photos (40% overlap) stitched into 3075x707 px; mean corner error vs ground truth
+**0.58 px** (3 images: 0.31 px). RANSAC keeps \~190 inliers per adjacent pair.
 
-```bash
-python -m doc\_scanner.evaluate 40
-python -m doc\_scanner.scanner --img data/doc\_scanner/photo\_000.jpg
-python -m doc\_scanner.scanner --img photo.jpg --corners "120,80,900,60,940,700,100,720"   # manual corners
-python -m doc\_scanner.scanner --batch data/doc\_scanner --out results/scan                  # -> results/scan.pdf
-```
+**Ratio-test ablation** (one pair): loosening the ratio threshold admits more matches but the inlier fraction collapses.
 
-## 2\. Lane detector with departure warning
+|ratio|good matches|RANSAC inliers|inlier ratio|
+|-|-|-|-|
+|0.5|193|166|86%|
+|0.75|330|203|62%|
+|1.0 (no test)|956|228|24%|
 
-Grayscale + blur + CLAHE -> adaptive-threshold Canny -> trapezoid ROI -> `HoughLinesP` -> left/right split by
-slope -> length-weighted line fit -> exponential smoothing across frames. Converts the car's offset from the lane
-centre to metres (assumes a 3.5 m lane) and flags a departure beyond 0.6 m.
-
-|Day|Night|
-|-|-|
-|!\[day](results/lane\_detector/lane\_day.gif)|!\[night](results/lane\_detector/lane\_night.gif)|
-
-**Result:** a frame counts as a hit if both lines are within 20 px of ground truth at the bottom row.
-Day **94.2%** (mean error 11.6 px), night **92.5%** (11.9 px). The misses are smoothing lag while the simulated
-camera drifts sideways quickly (raise `alpha` to trade stability for responsiveness).
+Inlier visualisation: `results/panorama/inlier\_matches.png`; no-blend comparison: `results/panorama/panorama\_3img\_noblend.png`.
 
 ```bash
-python -m lane\_detector.evaluate
+python -m panorama\_stitcher.evaluate
+python -m panorama\_stitcher.stitch --images photos/ --method sift --out results/panorama.png   # folder, any order
 ```
 
-## 3\. Egyptian coin counter
+## 2\. Fruit \& produce sizer
 
-A red reference disc of known size gives the mm-per-pixel scale. `HoughCircles` finds the coins, each diameter
-in mm is matched to the nearest denomination, and the total value is summed.
+Place produce on a flat table next to a **blue ID-size card (85.6 x 54 mm)**. The card's four corners give the
+table-plane homography, the image is rectified to a metric top-down view, produce is segmented against the table
+colour, and each blob is measured with a minimum-area rectangle. A simple size/colour grade is attached.
+`fruit\_sizer/calibrate.py` performs one-time chessboard calibration (Zhang's method) and `sizer.py --calib`
+undistorts with it.
 
-!\[coins](results/coin\_counter/demo\_0.png)
+!\[sizer](results/fruit\_sizer/demo\_0.png)
 
-**Result:** 40 photos with 5-12 coins each: **97.5%** counted exactly, 100% denomination recall, mean value
-error **0.025 EGP**.
-
-> \*\*Before using real coins:\*\* the diameters in `coin\_counter/denominations.json` are \*\*placeholders\*\*.
-> Measure your coins with a ruler or caliper and edit the file. Coins of very similar size (see stretch goal in the
-> catalog) need a colour/texture check to be told apart.
+**Result:** 30 photos, 172 items (dates and tomatoes) at 8-25 degrees camera tilt: all found, mean error
+**1.63 mm** (major axis) / **1.58 mm** (minor axis), 95th percentile 3.3 mm. Calibration self-test: RMS
+reprojection error **0.046 px**, focal length 1000.2 vs 1000.0 true.
 
 ```bash
-python -m coin\_counter.evaluate 40
-python -m coin\_counter.counter --img data/coin\_counter/photo\_001.jpg
+python -m fruit\_sizer.calibrate --demo                                  # self-test
+python -m fruit\_sizer.calibrate --images "calib/\*.jpg" --cols 9 --rows 6 --square-mm 25
+python -m fruit\_sizer.evaluate 30
+python -m fruit\_sizer.sizer --img data/fruit\_sizer/photo\_002.jpg
 ```
 
-## Using real photos
+Limitations: the card must lie flat and axis-aligned with the table edge, and the colour grade thresholds are tuned for the synthetic produce.
 
-* **Scanner:** photograph a page on a dark, plain surface (the contour step relies on page-vs-background contrast).
-* **Lanes:** replace `render\_clip()` in `lane\_detector/evaluate.py` with frames read via `cv2.VideoCapture`; retune the ROI in `LaneDetector.\_\_init\_\_`.
-* **Coins:** print a 40 mm red disc (or edit `reference\_diameter\_mm`), shoot from directly overhead on a plain background.
+## 3\. Build-your-own ISP
+
+A readable ISP: **RAW Bayer -> black-level -> bilinear demosaic -> gray-world white balance -> sRGB gamma**.
+Normal photos are first turned into a simulated RGGB sensor frame (10-bit, black level 64, noise, warm illuminant),
+so you can watch every stage fix a specific problem.
+
+!\[isp](results/isp\_demo/stages.png)
+
+**Result:** final image is **25.2 dB** PSNR vs the original photo (gray-world is only an approximation of the true
+illuminant, gains R 1.86 / G 1.00 / B 1.36); our bilinear demosaic agrees with OpenCV's edge-aware demosaic at **34.4 dB**.
+
+```bash
+python -m isp\_demo.evaluate        # writes results/isp\_demo/{stages.png,isp\_stages.gif}
+python -m isp\_demo.app             # Gradio web app: upload a photo, drag the stage slider
+```
+
+> The Gradio UI (`isp\_demo/app.py`) was \*\*not launched\*\* while preparing this repo (Gradio could not be installed
+> in the build environment). Its logic lives in `isp\_demo/pipeline\_view.py`, which is tested. For free hosting create a
+> Gradio Space on Hugging Face and upload the repo.
 
 ## What I learned
 
-Building the lane detector taught me that classical pipelines fail in specific, explainable ways: when I first generated test clips with lane lines running off the edge of the frame, detection collapsed, and the fix was in the geometry, not the algorithm. Tuning the temporal smoothing showed me the trade-off between a stable line and one that reacts quickly when the car drifts. Across all three tools, comparing against exact ground truth was what showed me which stage was actually causing errors.
+Running a ratio-test ablation on the panorama stitcher showed me why it matters: without it, 956 matches gave only a 24% RANSAC inlier ratio, while a strict threshold gave 86%, so most of RANSAC's work is rejecting bad matches. In the ISP, displaying the early stages as linear data made it obvious what gamma correction does, because the image jumps from dark and colour-cast to natural. Measuring produce with a reference card taught me that one known object in the scene is enough to turn pixels into millimetres.
 
 
 
 ## Built with
 
-Python · OpenCV · NumPy · Pillow .
+Python · OpenCV · NumPy · Pillow · Gradio.
 
