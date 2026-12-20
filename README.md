@@ -1,98 +1,81 @@
-# Camera \& Image Pipeline Suite 
+# Motion \& Segmentation Toolkit
 
 |Project|Headline result (synthetic)|
 |-|-|
-|[Panorama stitcher](#1-n-image-panorama-stitcher)|3 and 5 shuffled images stitched, mean corner error 0.31 / 0.58 px|
-|[Fruit \& produce sizer](#2-fruit--produce-sizer)|172/172 items found, mean size error 1.6 mm|
-|[Build-your-own ISP](#3-build-your-own-isp)|bilinear demosaic matches OpenCV's edge-aware one at 34.4 dB|
+|[Parking occupancy](#1-smart-parking-occupancy)|100% raw / 98.2% smoothed per-bay accuracy over 360 frames x 12 bays|
+|[Junction vehicle counter](#2-cairo-junction-vehicle-counter)|63 counted vs 64 true (1.6% error), 98.4% class accuracy, 1.2 km/h speed MAE|
 
 ## How to run
 
 ```bash
-git clone https://github.com/<username>/camera-image-pipeline-suite
-cd camera-image-pipeline-suite
+git clone https://github.com/<username>/motion-segmentation-toolkit
+cd motion-segmentation-toolkit
 pip install -r requirements.txt
-bash run\_all.sh
+bash run\_all.sh        # about 2 minutes (the vehicle clip is 3000 frames)
 ```
 
 \---
 
-## 1\. N-image panorama stitcher
+## 1\. Smart parking occupancy
 
-SIFT (or ORB) -> kNN + ratio test -> RANSAC homography for **every image pair** -> the best-connected image
-becomes the reference -> BFS chains the homographies -> inverse warping -> feather blending. Because it builds a
-match graph, **photos can be given in any order** (the stretch goal from the catalog).
+One-time calibration = an empty-lot reference frame plus bay polygons (`parking\_occupancy/bays.json`). Each frame is
+illumination-normalised using pixels outside the bays, differenced against the reference per bay, and smoothed with a
+sliding majority vote. A second method (Canny edge-density change) is kept as an ablation.
 
-!\[pano](results/panorama/panorama\_5img.png)
+!\[parking](results/parking\_occupancy/parking.gif)
 
-**Result:** 5 shuffled photos (40% overlap) stitched into 3075x707 px; mean corner error vs ground truth
-**0.58 px** (3 images: 0.31 px). RANSAC keeps \~190 inliers per adjacent pair.
-
-**Ratio-test ablation** (one pair): loosening the ratio threshold admits more matches but the inlier fraction collapses.
-
-|ratio|good matches|RANSAC inliers|inlier ratio|
+|Method|per-bay accuracy (raw)|(smoothed)|occupancy-rate MAE|
 |-|-|-|-|
-|0.5|193|166|86%|
-|0.75|330|203|62%|
-|1.0 (no test)|956|228|24%|
+|Background difference|100%|98.2%|1.7%|
+|Edge density|64.8%|64.1%|35.3%|
 
-Inlier visualisation: `results/panorama/inlier\_matches.png`; no-blend comparison: `results/panorama/panorama\_3img\_noblend.png`.
-
-```bash
-python -m panorama\_stitcher.evaluate
-python -m panorama\_stitcher.stitch --images photos/ --method sift --out results/panorama.png   # folder, any order
-```
-
-## 2\. Fruit \& produce sizer
-
-Place produce on a flat table next to a **blue ID-size card (85.6 x 54 mm)**. The card's four corners give the
-table-plane homography, the image is rectified to a metric top-down view, produce is segmented against the table
-colour, and each blob is measured with a minimum-area rectangle. A simple size/colour grade is attached.
-`fruit\_sizer/calibrate.py` performs one-time chessboard calibration (Zhang's method) and `sizer.py --calib`
-undistorts with it.
-
-!\[sizer](results/fruit\_sizer/demo\_0.png)
-
-**Result:** 30 photos, 172 items (dates and tomatoes) at 8-25 degrees camera tilt: all found, mean error
-**1.63 mm** (major axis) / **1.58 mm** (minor axis), 95th percentile 3.3 mm. Calibration self-test: RMS
-reprojection error **0.046 px**, focal length 1000.2 vs 1000.0 true.
+Edge density fails because the painted bay lines already create edges in empty bays: a useful negative result.
+Smoothing costs \~4 frames of lag on synthetic data (it has almost no flicker); its benefit shows on real, noisy video.
+Occupancy-rate chart over time: `results/parking\_occupancy/occupancy\_rate.png`.
 
 ```bash
-python -m fruit\_sizer.calibrate --demo                                  # self-test
-python -m fruit\_sizer.calibrate --images "calib/\*.jpg" --cols 9 --rows 6 --square-mm 25
-python -m fruit\_sizer.evaluate 30
-python -m fruit\_sizer.sizer --img data/fruit\_sizer/photo\_002.jpg
+python -m parking\_occupancy.evaluate
 ```
 
-Limitations: the card must lie flat and axis-aligned with the table edge, and the colour grade thresholds are tuned for the synthetic produce.
+Real use: take one photo of the empty lot, edit `bays.json` with your bay corner pixels, and feed frames to `ParkingMonitor.update()`.
 
-## 3\. Build-your-own ISP
+## 2\. Cairo junction vehicle counter
 
-A readable ISP: **RAW Bayer -> black-level -> bilinear demosaic -> gray-world white balance -> sRGB gamma**.
-Normal photos are first turned into a simulated RGGB sensor frame (10-bit, black level 64, noise, warm illuminant),
-so you can watch every stage fix a specific problem.
+MOG2 background subtraction -> morphology (open, then a tall close so a bus stays one blob) -> contours -> centroid
+tracker -> **count when a track crosses the line** -> per-class tallies. Class comes from the track's median
+perspective-normalised width/length (`classify\_track()`: the single function to replace with a CNN). Speed
+uses frame-to-frame displacement converted to metres with the camera's ground-plane scale.
 
-!\[isp](results/isp\_demo/stages.png)
+!\[vehicles](results/vehicle\_counter/vehicle\_counter.gif)
 
-**Result:** final image is **25.2 dB** PSNR vs the original photo (gray-world is only an approximation of the true
-illuminant, gains R 1.86 / G 1.00 / B 1.36); our bilinear demosaic agrees with OpenCV's edge-aware demosaic at **34.4 dB**.
+**Result (3000-frame clip):**
+
+||motorcycle|car|truck|bus|
+|-|-|-|-|-|
+|ground truth|12|37|10|5|
+|counted|12|37|9|5|
+
+63 counted vs 64 true (**1.6% error**). Of 61 events matched to ground truth, **98.4%** got the right class (one truck read
+as a car). Speed estimate: mean absolute error **1.2 km/h**.
 
 ```bash
-python -m isp\_demo.evaluate        # writes results/isp\_demo/{stages.png,isp\_stages.gif}
-python -m isp\_demo.app             # Gradio web app: upload a photo, drag the stage slider
+python -m vehicle\_counter.evaluate
 ```
 
-> The Gradio UI (`isp\_demo/app.py`) was \*\*not launched\*\* while preparing this repo (Gradio could not be installed
-> in the build environment). Its logic lives in `isp\_demo/pipeline\_view.py`, which is tested. For free hosting create a
-> Gradio Space on Hugging Face and upload the repo.
+Real use: set `LINE\_Y`, the `scale(y)` perspective function and `PPM0` in `vehicle\_counter/counter.py` from your own camera calibration.
+
+## What's next
+
+* Replace `classify\_track()` with a MobileNetV2 transfer-learning classifier trained on cropped detections (needs a labeled crop dataset and a GPU/Colab session).
+* Test both projects on real footage (a car-park window, a traffic camera).
 
 ## What I learned
 
-Running a ratio-test ablation on the panorama stitcher showed me why it matters: without it, 956 matches gave only a 24% RANSAC inlier ratio, while a strict threshold gave 86%, so most of RANSAC's work is rejecting bad matches. In the ISP, displaying the early stages as linear data made it obvious what gamma correction does, because the image jumps from dark and colour-cast to natural. Measuring produce with a reference card taught me that one known object in the scene is enough to turn pixels into millimetres.
+The parking monitor taught me that the obvious feature can be the wrong one: edge density only reached about 65% accuracy because the painted bay lines create edges even in empty bays, while background differencing against an empty-lot reference reached 100%. In the vehicle counter, the biggest improvement came from morphology and perspective-aware sizing, since a tall closing kernel keeps a bus as one blob and normalising by perspective scale makes size a usable cue for classification. Both projects showed me that a count is only trustworthy when I can compare it to ground truth.
 
-
+## 
 
 ## Built with
 
-Python · OpenCV · NumPy · Pillow · Gradio.
+Python · OpenCV · NumPy · Matplotlib, CSE381 Computer Vision, MSA University
 

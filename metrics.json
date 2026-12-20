@@ -1,9 +1,46 @@
 {
-  "photos": 30,
-  "items": 172,
-  "detected": 172,
-  "recall": 1.0,
-  "mean_abs_error_major_mm": 1.63,
-  "mean_abs_error_minor_mm": 1.58,
-  "p95_error_major_mm": 3.28
+  "ground_truth_vehicles": 64,
+  "counted": 63,
+  "total_count_error_pct": 1.56,
+  "gt_per_class": {
+    "motorcycle": 12,
+    "car": 37,
+    "truck": 10,
+    "bus": 5
+  },
+  "pred_per_class": {
+    "motorcycle": 12,
+    "car": 37,
+    "truck": 9,
+    "bus": 5
+  },
+  "events_matched_to_gt": 61,
+  "classification_accuracy_on_matched": 0.984,
+  "confusion_rows_gt_cols_pred": {
+    "motorcycle": [
+      12,
+      0,
+      0,
+      0
+    ],
+    "car": [
+      0,
+      34,
+      0,
+      0
+    ],
+    "truck": [
+      0,
+      1,
+      9,
+      0
+    ],
+    "bus": [
+      0,
+      0,
+      0,
+      5
+    ]
+  },
+  "speed_mae_kmh": 1.21
 }

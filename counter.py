@@ -1,75 +1,108 @@
-"""Egyptian coin counter: red reference disc -> mm/px scale -> HoughCircles -> diameter binning."""
-import argparse
-import json
-import os
+"""Junction vehicle counter: MOG2 + morphology -> blobs -> centroid tracker -> classifier -> line counter.
+
+The classifier here is the classical size-based baseline (perspective-normalised length/width).
+It sits behind `classify_track()` so a transfer-learned CNN on the cropped detections can replace it."""
 import cv2
 import numpy as np
-from utils import put_label
+from collections import defaultdict
 
-CFG = json.load(open(os.path.join(os.path.dirname(__file__), "denominations.json")))
-
-
-def find_reference(img):
-    """Locate the red reference disc by colour. Returns (cx, cy, radius_px)."""
-    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    m = cv2.inRange(hsv, (0, 120, 80), (10, 255, 255)) | cv2.inRange(hsv, (170, 120, 80), (180, 255, 255))
-    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    cnts, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if not cnts:
-        raise RuntimeError("reference disc not found")
-    (x, y), r = cv2.minEnclosingCircle(max(cnts, key=cv2.contourArea))
-    return x, y, r
+W, H, FPS = 640, 480, 25
+LINE_Y, PPM0 = 340, 6.0
 
 
-def classify(diam_mm):
-    coins = CFG["coins"]
-    best = min(coins, key=lambda c: abs(c["diameter_mm"] - diam_mm))
-    return best
+def scale(y):                      # perspective scale known from camera geometry (see README)
+    return 0.55 + 0.9 * y / H
 
 
-def count_coins(img):
-    rx, ry, rr = find_reference(img)
-    px_per_mm = (2 * rr) / CFG["reference_diameter_mm"]
-    gray = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (7, 7), 1.5)
-    min_r = int(CFG["coins"][0]["diameter_mm"] / 2 * px_per_mm * 0.8)
-    max_r = int(CFG["coins"][-1]["diameter_mm"] / 2 * px_per_mm * 1.2)
-    circles = cv2.HoughCircles(gray, cv2.HOUGH_GRADIENT, dp=1.2, minDist=min_r * 1.6,
-                               param1=100, param2=28, minRadius=min_r, maxRadius=max_r)
-    found = []
-    if circles is not None:
-        for x, y, r in np.asarray(circles).reshape(-1, 3):
-            if np.hypot(x - rx, y - ry) < rr:         # skip the reference disc itself
-                continue
-            diam_mm = 2 * r / px_per_mm
-            found.append({"x": float(x), "y": float(y), "r": float(r),
-                          "diameter_mm": float(diam_mm), "coin": classify(diam_mm)})
-    return found, px_per_mm, (rx, ry, rr)
+def classify_track(feats):
+    """feats: list of (w/s, h/s). Median over the track, then simple thresholds."""
+    w, h = np.median(np.array(feats), axis=0)
+    if w < 24: return "motorcycle"
+    if h < 78: return "car"
+    if h < 114: return "truck"
+    return "bus"
 
 
-def annotate(img, found, ref):
-    out = img.copy()
-    cv2.circle(out, (int(ref[0]), int(ref[1])), int(ref[2]), (255, 0, 0), 3)
-    for f in found:
-        cv2.circle(out, (int(f["x"]), int(f["y"])), int(f["r"]), (0, 200, 0), 3)
-        cv2.putText(out, f["coin"]["name"].split()[0], (int(f["x"] - 18), int(f["y"] + 5)),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 2)
-    total = sum(f["coin"]["value_egp"] for f in found)
-    put_label(out, f"{len(found)} coins = {total:.2f} EGP")
-    return out, total
+class Track:
+    _id = 0
+    def __init__(self, c, box):
+        Track._id += 1
+        self.id, self.pts, self.feats, self.missed = Track._id, [c], [], 0
+        self.add_feat(box); self.counted = False; self.cls = None; self.cross_frame = None
+
+    def add_feat(self, box):
+        x, y, w, h = box
+        s = scale(y + h / 2)
+        self.feats.append((w / s, h / s))
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--img", required=True)
-    ap.add_argument("--out", default="results/coin_counter/out.png")
-    a = ap.parse_args()
-    os.makedirs(os.path.dirname(a.out), exist_ok=True)
-    img = cv2.imread(a.img)
-    found, ppm, ref = count_coins(img)
-    out, total = annotate(img, found, ref)
-    cv2.imwrite(a.out, out)
-    print(f"{len(found)} coins, total {total:.2f} EGP ({ppm:.2f} px/mm) -> {a.out}")
+class VehicleCounter:
+    def __init__(self, line_y=LINE_Y, min_area=250, learn_frames=40):
+        self.mog = cv2.createBackgroundSubtractorMOG2(history=300, varThreshold=28, detectShadows=False)
+        self.tracks, self.line_y, self.min_area = [], line_y, min_area
+        self.counts = defaultdict(int); self.events = []; self.speeds = []
+        self.frame_no, self.learn_frames = 0, learn_frames
+        self.k_open = np.ones((3, 3), np.uint8); self.k_close = cv2.getStructuringElement(cv2.MORPH_RECT, (9, 21))
 
+    def detect(self, frame):
+        fg = self.mog.apply(frame)
+        fg = cv2.morphologyEx(fg, cv2.MORPH_OPEN, self.k_open)
+        fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, self.k_close)
+        cnts, _ = cv2.findContours(fg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        dets = []
+        for c in cnts:
+            x, y, w, h = cv2.boundingRect(c)
+            if w * h >= self.min_area * scale(y + h / 2) ** 2 and y + h < H - 1:   # ignore blobs cut by the frame bottom
+                dets.append(((x + w / 2, y + h / 2), (x, y, w, h)))
+        return dets, fg
 
-if __name__ == "__main__":
-    main()
+    def update(self, frame):
+        self.frame_no += 1
+        dets, fg = self.detect(frame)
+        if self.frame_no <= self.learn_frames:
+            return fg
+        used = set()
+        for tr in self.tracks:
+            best, bd = None, 1e9
+            for i, (c, box) in enumerate(dets):
+                d = np.hypot(c[0] - tr.pts[-1][0], c[1] - tr.pts[-1][1])
+                if i not in used and d < bd and d < 60 * scale(c[1]):
+                    best, bd = i, d
+            if best is None:
+                tr.missed += 1
+            else:
+                used.add(best); c, box = dets[best]
+                prev = tr.pts[-1]; tr.pts.append(c); tr.missed = 0; tr.add_feat(box)
+                if not tr.counted and prev[1] < self.line_y <= c[1]:
+                    tr.counted, tr.cls, tr.cross_frame = True, classify_track(tr.feats), self.frame_no
+                    self.counts[tr.cls] += 1
+                    self.events.append({"cls": tr.cls, "frame": self.frame_no, "x": c[0], "id": tr.id})
+                    self.speeds.append(self._speed(tr))
+        for i, (c, box) in enumerate(dets):
+            if i not in used and c[1] < self.line_y - 20:          # new vehicles enter from the top
+                self.tracks.append(Track(c, box))
+        self.tracks = [t for t in self.tracks if t.missed < 8]
+        return fg
+
+    def _speed(self, tr, n=10):
+        """Estimate km/h from the last n centroid displacements using the known ground-plane scale."""
+        pts = tr.pts[-n - 1:]
+        if len(pts) < 4:
+            return None
+        m_per_step = [(b[1] - a[1]) / (scale((a[1] + b[1]) / 2) * PPM0) for a, b in zip(pts[:-1], pts[1:])]
+        return float(np.median(m_per_step) * FPS * 3.6)
+
+    def draw(self, frame):
+        out = frame.copy()
+        cv2.line(out, (0, self.line_y), (W, self.line_y), (0, 0, 255), 2)
+        for tr in self.tracks:
+            if tr.missed == 0:
+                x, y = tr.pts[-1]
+                col = (0, 255, 0) if tr.counted else (255, 200, 0)
+                cv2.circle(out, (int(x), int(y)), 4, col, -1)
+                if tr.cls:
+                    cv2.putText(out, tr.cls, (int(x) + 8, int(y)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, col, 1)
+        txt = "  ".join(f"{k[:3]}:{v}" for k, v in sorted(self.counts.items()))
+        cv2.putText(out, f"total {sum(self.counts.values())}   {txt}", (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4)
+        cv2.putText(out, f"total {sum(self.counts.values())}   {txt}", (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+        return out

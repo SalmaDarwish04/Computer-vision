@@ -1,5 +1,4 @@
 opencv-python>=4.8
 numpy>=1.24
 pillow>=10.0
-# only needed for the ISP web app (isp_demo/app.py)
-gradio>=4.0
+matplotlib>=3.7

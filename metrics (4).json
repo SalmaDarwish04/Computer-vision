@@ -1,0 +1,12 @@
+{
+  "diff": {
+    "per_bay_accuracy_raw": 1.0,
+    "per_bay_accuracy_smoothed": 0.9822,
+    "occupancy_rate_mae": 0.0174
+  },
+  "edges": {
+    "per_bay_accuracy_raw": 0.6477,
+    "per_bay_accuracy_smoothed": 0.6414,
+    "occupancy_rate_mae": 0.353
+  }
+}

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
+# vehicle_counter takes ~1.5 min (3000 frames through MOG2)
 set -e
-python -m panorama_stitcher.evaluate
-python -m fruit_sizer.calibrate --demo
-python -m fruit_sizer.evaluate 30
-python -m isp_demo.evaluate
+python -m parking_occupancy.evaluate
+python -m vehicle_counter.evaluate
