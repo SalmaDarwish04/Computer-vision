@@ -1,14 +1,21 @@
-# generated data and caches
-data/
+# Python
 __pycache__/
-*.pyc
-.ipynb_checkpoints/
+*.py[cod]
 .venv/
-.env
-# large media / model files
-*.mp4
-*.avi
-*.pt
-*.pth
-*.npz
-all_pages.pdf
+venv/
+.ipynb_checkpoints/
+
+# Data and generated artifacts
+dataset/
+artifacts/
+*.h5
+*.keras
+*.ckpt
+*.png
+*.jpg
+*.jpeg
+
+# OS/editor
+.DS_Store
+.vscode/
+.idea/
