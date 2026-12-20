@@ -1,0 +1,12 @@
+{
+  "day": {
+    "detection_rate": 0.942,
+    "mean_bottom_error_px": 11.61,
+    "frames_with_departure_warning": 47
+  },
+  "night": {
+    "detection_rate": 0.925,
+    "mean_bottom_error_px": 11.94,
+    "frames_with_departure_warning": 48
+  }
+}

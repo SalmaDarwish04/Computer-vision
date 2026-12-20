@@ -1,0 +1,14 @@
+# generated data and caches
+data/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+.env
+# large media / model files
+*.mp4
+*.avi
+*.pt
+*.pth
+*.npz
+all_pages.pdf

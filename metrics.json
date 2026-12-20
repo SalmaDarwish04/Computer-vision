@@ -1,0 +1,7 @@
+{
+  "photos": 40,
+  "exact_count_rate": 0.975,
+  "denomination_recall": 1.0,
+  "mean_total_value_error_egp": 0.025,
+  "exact_total_rate": 0.975
+}

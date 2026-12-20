@@ -1,0 +1,7 @@
+{
+  "images": 40,
+  "success_rate": 1.0,
+  "mean_corner_error_px": 2.22,
+  "max_mean_error_px": 3.2,
+  "tolerance_px": 12
+}

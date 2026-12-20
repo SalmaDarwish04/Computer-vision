@@ -1,0 +1,9 @@
+{
+  "_note": "PLACEHOLDER diameters in mm. Measure your own coins with a ruler/caliper and edit this file before using real photos.",
+  "reference_diameter_mm": 40.0,
+  "coins": [
+    {"name": "25 piastres", "value_egp": 0.25, "diameter_mm": 20.0},
+    {"name": "50 piastres", "value_egp": 0.50, "diameter_mm": 23.5},
+    {"name": "1 pound",     "value_egp": 1.00, "diameter_mm": 27.0}
+  ]
+}
